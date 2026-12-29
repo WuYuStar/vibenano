@@ -12515,8 +12515,9 @@ class SettingsShellSourceContractTests(unittest.TestCase):
         self.assertNotIn("comboMapping", self.tokens_qml)
 
     def test_all_selectors_reuse_one_selected_option_delegate(self):
-        self.assertEqual(self.voice_qml.count("SelectionComboBox {"), 5)
+        self.assertEqual(self.voice_qml.count("SelectionComboBox {"), 6)
         self.assertIn('objectName: "nanoThreadsCombo"', self.voice_qml)
+        self.assertIn('objectName: "voiceRefineModeCombo"', self.voice_qml)
         self.assertNotIn('objectName: "fasterWhisperModelCombo"', self.voice_qml)
         self.assertNotIn('objectName: "fasterWhisperBeamSizeCombo"', self.voice_qml)
         self.assertIn(
