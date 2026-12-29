@@ -80,6 +80,7 @@ from . import (
     element_navigation_runtime,
     local_speech_core,
     local_speech_provider,
+    voice_text_refiner,
     frida_compat,
     hid_identity,
     hotkey,
@@ -555,6 +556,14 @@ class RC003App:
             in voice_program_manager.LOCAL_VOICE_PROVIDERS
         )
 
+    def _refine_local_speech_text(self, text: str) -> str:
+        return voice_text_refiner.refine_text_for_delivery(
+            text,
+            self._config.get("voice_text_refine"),
+            self._config_root,
+            logger=self._logger,
+        )
+
     def _get_local_whisper_runtime(self):
         with self._local_voice_lock:
             if self._local_whisper_runtime is None:
@@ -562,6 +571,7 @@ class RC003App:
                     local_speech_provider.model_cache_root(self._config_root / "models", local_speech_provider.NANO),
                     engine=local_speech_provider.NANO,
                     delivery_lock=self._button_action_lock,
+                    text_refiner=self._refine_local_speech_text,
                     on_status=self._on_local_whisper_status,
                     on_text=self._on_local_whisper_text,
                     logger=self._logger,

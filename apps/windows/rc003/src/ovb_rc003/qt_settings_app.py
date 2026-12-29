@@ -141,6 +141,7 @@ from . import (
     vb_cable_bundle,
     voice_hotkey_sync_windows,
     voice_program_manager,
+    voice_text_refiner,
     model_downloads,
     wetype_control_windows,
     win32_keys,
@@ -1213,6 +1214,9 @@ def _load_qt_classes() -> dict:
         voiceRuntimeStatusChanged = Signal()
         voiceActivityChanged = Signal()
         voiceActivitySnapshotReady = Signal(object)
+        voiceTextRefineChanged = Signal()
+        voiceTextRefineTestChanged = Signal()
+        _voiceTextRefineTestReady = Signal(object)
         bridgeLaunchPhaseChanged = Signal()
         bridgeLaunchElapsedSecondsChanged = Signal()
         bridgeRestartRecommendedChanged = Signal()
@@ -1513,6 +1517,20 @@ def _load_qt_classes() -> dict:
                 voice_program_manager.normalize_voice_program_settings(
                     self._config.get("voice_program")
                 )
+            )
+            self._voice_text_refine_settings = voice_text_refiner.normalize_settings(
+                self._config.get("voice_text_refine")
+            )
+            self._voice_text_refine_has_api_key = voice_text_refiner.has_api_key(
+                self._config_root
+            )
+            self._voice_text_refine_test_busy = False
+            self._voice_text_refine_test_ok = False
+            self._voice_text_refine_test_message = ""
+            self._voice_text_refine_test_preview = ""
+            self._voice_text_refine_test_token = 0
+            self._voiceTextRefineTestReady.connect(
+                self._on_voice_text_refine_test_ready
             )
             self._model_download_manager = model_downloads.ModelDownloadManager(self._config_root / "models")
             self._model_download_items = []
@@ -2426,6 +2444,13 @@ def _load_qt_classes() -> dict:
                     self._voice_hotkeys[key_mapping.VoiceTriggerMode.HOLD] = config.voice_hotkey_for_provider(
                         saved, saved.get("voice_program", {}).get("provider"), trigger="toggle")
                 self._replace_voice_program_settings(saved.get("voice_program"))
+                self._voice_text_refine_settings = voice_text_refiner.normalize_settings(
+                    saved.get("voice_text_refine")
+                )
+                self._voice_text_refine_has_api_key = voice_text_refiner.has_api_key(
+                    self._config_root
+                )
+                self.voiceTextRefineChanged.emit()
                 self._set_voice_program_settings_dirty(False)
                 self._set_mapping_dirty(False)
                 self._selected_endpoint_index = next((index for index, item in enumerate(self._endpoint_values)
@@ -5907,6 +5932,312 @@ def _load_qt_classes() -> dict:
             ),
             notify=fasterWhisperSettingsChanged,
         )
+
+        def _voice_text_refine_mode_index(self) -> int:
+            mode = str(self._voice_text_refine_settings.get("mode", voice_text_refiner.MODE_OFF))
+            try:
+                return voice_text_refiner.MODE_ORDER.index(mode)
+            except ValueError:
+                return 0
+
+        def _set_voice_text_refine_mode_index(self, index: int) -> None:
+            if (
+                self._voice_program_settings.get("provider") not in voice_program_manager.LOCAL_VOICE_PROVIDERS
+                or self._voice_hotkey_busy
+                or self._voice_settings_write_start_blocked()
+            ):
+                return
+            if not 0 <= int(index) < len(voice_text_refiner.MODE_ORDER):
+                return
+            next_mode = voice_text_refiner.MODE_ORDER[int(index)]
+            if next_mode == self._voice_text_refine_settings.get("mode"):
+                return
+            updated = dict(self._voice_text_refine_settings)
+            updated["mode"] = next_mode
+            self._persist_voice_text_refine_settings(updated)
+
+        def _persist_voice_text_refine_settings(
+            self, updated_refine: Dict[str, Any]
+        ) -> tuple[bool, str]:
+            normalized = voice_text_refiner.normalize_settings(updated_refine)
+            new_config = dict(self._config)
+            new_config["voice_text_refine"] = normalized
+            try:
+                saved = config.save_config_and_load(
+                    config.config_path(self._config_root), new_config
+                )
+            except Exception as exc:  # noqa: BLE001 - Qt slot boundary
+                message = f"文字规范化设置保存失败：{exc}"
+                self._set_error_message(message, self._VOICE_PAGE_INDEX)
+                return False, message
+            self._config = saved
+            self._voice_text_refine_settings = voice_text_refiner.normalize_settings(
+                saved.get("voice_text_refine")
+            )
+            self._voice_text_refine_has_api_key = voice_text_refiner.has_api_key(
+                self._config_root
+            )
+            self._bump_settings_revision()
+            self.voiceTextRefineChanged.emit()
+            self._set_error_message("")
+            if (
+                self._voice_text_refine_settings["mode"] != voice_text_refiner.MODE_OFF
+                and not self._voice_text_refine_configured()
+            ):
+                notice = "模式已保存；请点击“配置…”填写接口和 API Key 后生效（未配置前将直出原文）。"
+            else:
+                notice = "文字规范化设置已保存，立即生效。"
+            self._set_status_message(notice, self._VOICE_PAGE_INDEX)
+            return True, notice
+
+        def _voice_text_refine_configured(self) -> bool:
+            return bool(
+                str(self._voice_text_refine_settings.get("base_url", "")).strip()
+                and str(self._voice_text_refine_settings.get("model", "")).strip()
+                and self._voice_text_refine_has_api_key
+            )
+
+        def _voice_text_refine_summary(self) -> str:
+            mode = str(self._voice_text_refine_settings.get("mode", voice_text_refiner.MODE_OFF))
+            if mode == voice_text_refiner.MODE_OFF:
+                return "已关闭"
+            if not self._voice_text_refine_configured():
+                return "未配置密钥"
+            model = str(self._voice_text_refine_settings.get("model", "")).strip()
+            return model or "已启用"
+
+        def _voice_text_refine_preset_index(self) -> int:
+            preset = str(
+                self._voice_text_refine_settings.get(
+                    "preset", voice_text_refiner.DEFAULT_PRESET
+                )
+            )
+            try:
+                return voice_text_refiner.PRESET_ORDER.index(preset)
+            except ValueError:
+                return 0
+
+        voiceTextRefineModeOptions = Property(
+            "QVariantList",
+            lambda self: [
+                voice_text_refiner.MODE_LABELS[m] for m in voice_text_refiner.MODE_ORDER
+            ],
+            constant=True,
+        )
+        voiceTextRefinePresets = Property(
+            "QVariantList",
+            lambda self: voice_text_refiner.preset_list_for_ui(),
+            constant=True,
+        )
+        voiceTextRefineModeIndex = Property(
+            int,
+            _voice_text_refine_mode_index,
+            _set_voice_text_refine_mode_index,
+            notify=voiceTextRefineChanged,
+        )
+        voiceTextRefineConfigured = Property(
+            bool,
+            _voice_text_refine_configured,
+            notify=voiceTextRefineChanged,
+        )
+        voiceTextRefineSummary = Property(
+            str,
+            _voice_text_refine_summary,
+            notify=voiceTextRefineChanged,
+        )
+        voiceTextRefinePresetIndex = Property(
+            int,
+            _voice_text_refine_preset_index,
+            notify=voiceTextRefineChanged,
+        )
+        voiceTextRefineBaseUrl = Property(
+            str,
+            lambda self: str(self._voice_text_refine_settings.get("base_url", "")),
+            notify=voiceTextRefineChanged,
+        )
+        voiceTextRefineModel = Property(
+            str,
+            lambda self: str(self._voice_text_refine_settings.get("model", "")),
+            notify=voiceTextRefineChanged,
+        )
+        voiceTextRefineHotwords = Property(
+            str,
+            lambda self: str(self._voice_text_refine_settings.get("hotwords", "")),
+            notify=voiceTextRefineChanged,
+        )
+        voiceTextRefineCustomPrompt = Property(
+            str,
+            lambda self: str(self._voice_text_refine_settings.get("custom_prompt", "")),
+            notify=voiceTextRefineChanged,
+        )
+        voiceTextRefineTimeoutSeconds = Property(
+            float,
+            lambda self: float(
+                self._voice_text_refine_settings.get(
+                    "timeout_seconds", voice_text_refiner.DEFAULT_TIMEOUT_SECONDS
+                )
+            ),
+            notify=voiceTextRefineChanged,
+        )
+        voiceTextRefineHasApiKey = Property(
+            bool,
+            lambda self: bool(self._voice_text_refine_has_api_key),
+            notify=voiceTextRefineChanged,
+        )
+        voiceTextRefineTestBusy = Property(
+            bool,
+            lambda self: bool(self._voice_text_refine_test_busy),
+            notify=voiceTextRefineTestChanged,
+        )
+        voiceTextRefineTestOk = Property(
+            bool,
+            lambda self: bool(self._voice_text_refine_test_ok),
+            notify=voiceTextRefineTestChanged,
+        )
+        voiceTextRefineTestMessage = Property(
+            str,
+            lambda self: str(self._voice_text_refine_test_message),
+            notify=voiceTextRefineTestChanged,
+        )
+        voiceTextRefineTestPreview = Property(
+            str,
+            lambda self: str(self._voice_text_refine_test_preview),
+            notify=voiceTextRefineTestChanged,
+        )
+
+        @Slot()
+        def clearVoiceTextRefineTestResult(self) -> None:
+            self._voice_text_refine_test_ok = False
+            self._voice_text_refine_test_message = ""
+            self._voice_text_refine_test_preview = ""
+            self.voiceTextRefineTestChanged.emit()
+
+        @Slot(str, str, str, int, str, str, float, str, bool, result="QVariantMap")
+        def saveVoiceTextRefineConfig(
+            self,
+            preset_id: str,
+            base_url: str,
+            model: str,
+            mode_index: int,
+            hotwords: str,
+            custom_prompt: str,
+            timeout_seconds: float,
+            api_key: str,
+            clear_api_key: bool,
+        ) -> Dict[str, Any]:
+            if self._voice_settings_write_start_blocked():
+                return {"ok": False, "message": "当前配置只读或正在保存，请稍后重试。"}
+            mode = (
+                voice_text_refiner.MODE_ORDER[int(mode_index)]
+                if 0 <= int(mode_index) < len(voice_text_refiner.MODE_ORDER)
+                else voice_text_refiner.MODE_OFF
+            )
+            cleaned_url = str(base_url or "").strip()
+            cleaned_model = str(model or "").strip()
+            if cleaned_url:
+                try:
+                    voice_text_refiner.resolve_chat_completions_url(cleaned_url)
+                except ValueError as exc:
+                    return {"ok": False, "message": str(exc)}
+            elif mode != voice_text_refiner.MODE_OFF:
+                return {"ok": False, "message": "启用文字规范化前请填写接口地址（Base URL）。"}
+            if mode != voice_text_refiner.MODE_OFF and not cleaned_model:
+                return {"ok": False, "message": "启用文字规范化前请填写模型名称（例如 qwen-flash）。"}
+
+            cleaned_key = str(api_key or "").strip()
+            try:
+                if clear_api_key:
+                    voice_text_refiner.clear_api_key(self._config_root)
+                elif cleaned_key:
+                    voice_text_refiner.save_api_key(self._config_root, cleaned_key)
+            except Exception as exc:  # noqa: BLE001
+                return {"ok": False, "message": f"API Key 保存失败：{exc}"}
+
+            self._voice_text_refine_has_api_key = voice_text_refiner.has_api_key(
+                self._config_root
+            )
+            ok, message = self._persist_voice_text_refine_settings(
+                {
+                    "mode": mode,
+                    "preset": str(preset_id or voice_text_refiner.DEFAULT_PRESET),
+                    "base_url": cleaned_url,
+                    "model": cleaned_model,
+                    "hotwords": str(hotwords or ""),
+                    "custom_prompt": str(custom_prompt or ""),
+                    "timeout_seconds": float(timeout_seconds),
+                }
+            )
+            return {"ok": ok, "message": message}
+
+        @Slot(str, str, str, int, str, str, float, str, result=bool)
+        def testVoiceTextRefineConfig(
+            self,
+            preset_id: str,
+            base_url: str,
+            model: str,
+            mode_index: int,
+            hotwords: str,
+            custom_prompt: str,
+            timeout_seconds: float,
+            api_key: str,
+        ) -> bool:
+            if self._voice_text_refine_test_busy or self._background_shutdown_event.is_set():
+                return False
+            mode = (
+                voice_text_refiner.MODE_ORDER[int(mode_index)]
+                if 0 <= int(mode_index) < len(voice_text_refiner.MODE_ORDER)
+                else voice_text_refiner.MODE_CLEANUP
+            )
+            effective_key = str(api_key or "").strip() or voice_text_refiner.load_api_key(
+                self._config_root
+            )
+            draft_settings = voice_text_refiner.normalize_settings(
+                {
+                    "mode": mode,
+                    "preset": str(preset_id or voice_text_refiner.DEFAULT_PRESET),
+                    "base_url": str(base_url or ""),
+                    "model": str(model or ""),
+                    "hotwords": str(hotwords or ""),
+                    "custom_prompt": str(custom_prompt or ""),
+                    "timeout_seconds": float(timeout_seconds),
+                }
+            )
+            self._voice_text_refine_test_token += 1
+            token = self._voice_text_refine_test_token
+            self._voice_text_refine_test_busy = True
+            self._voice_text_refine_test_ok = False
+            self._voice_text_refine_test_message = "正在测试云端接口与耗时…"
+            self._voice_text_refine_test_preview = ""
+            self.voiceTextRefineTestChanged.emit()
+
+            def run() -> None:
+                result = voice_text_refiner.test_connection(draft_settings, effective_key)
+                self._emit_background_result(
+                    self._voiceTextRefineTestReady, (token, result)
+                )
+
+            try:
+                self._start_background_task(run, "voice-text-refine-test")
+            except Exception:
+                self._voice_text_refine_test_busy = False
+                self._voice_text_refine_test_ok = False
+                self._voice_text_refine_test_message = "无法启动连接测试任务。"
+                self.voiceTextRefineTestChanged.emit()
+                return False
+            return True
+
+        @Slot(object)
+        def _on_voice_text_refine_test_ready(self, payload: object) -> None:
+            if self._background_shutdown_event.is_set():
+                return
+            token, result = payload
+            if token != self._voice_text_refine_test_token:
+                return
+            self._voice_text_refine_test_busy = False
+            self._voice_text_refine_test_ok = bool(result.ok)
+            self._voice_text_refine_test_message = str(result.message)
+            self._voice_text_refine_test_preview = str(result.preview)
+            self.voiceTextRefineTestChanged.emit()
 
         def _get_voice_program_system_managed(self) -> bool:
             return voice_program_manager.is_system_managed_provider(

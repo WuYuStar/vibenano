@@ -311,6 +311,11 @@ Item {
         }
     }
 
+    VoiceRefineDialog {
+        id: voiceRefineDialog
+        tokens: root.tokens
+    }
+
     SettingsDialog {
         id: bridgeTestConfirmDialog
         tokens: root.tokens
@@ -840,6 +845,60 @@ Item {
                     wrapMode: Text.WordWrap
                     color: root.fasterWhisperRuntimeColor()
                     text: qsTr("识别状态：") + root.fasterWhisperRuntimeText()
+                }
+
+                Rectangle {
+                    visible: root.localSpeechSelected
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: root.tokens.hairlineWidth
+                    color: root.tokens.border
+                }
+
+                InlineSettingsRow {
+                    objectName: "voiceRefineRow"
+                    visible: root.localSpeechSelected
+                    tokens: root.tokens
+                    showDivider: false
+                    editorColumnWidth: root.voiceEditorGroupWidth
+                    stateColumnWidth: root.settingsStateColumnWidth
+                    actionColumnWidth: root.settingsActionColumnWidth
+                    titleText: qsTr("文字规范化")
+                    descriptionText: ""
+                    stateText: SettingsController.voiceTextRefineSummary
+                    stateColor: SettingsController.voiceTextRefineModeIndex === 0
+                        ? tokens.disabledText
+                        : SettingsController.voiceTextRefineConfigured
+                            ? tokens.successColor
+                            : tokens.voiceAccent
+
+                    editorData: [
+                        SelectionComboBox {
+                            objectName: "voiceRefineModeCombo"
+                            tokens: root.tokens
+                            Layout.fillWidth: true
+                            model: SettingsController.voiceTextRefineModeOptions
+                            currentIndex: SettingsController.voiceTextRefineModeIndex
+                            enabled: !root.voiceHotkeyBusy && !root.configurationWriteBusy
+                                && !SettingsController.settingsSaveBusy
+                            onActivated: function(index) {
+                                SettingsController.voiceTextRefineModeIndex = index
+                                currentIndex = Qt.binding(function() {
+                                    return SettingsController.voiceTextRefineModeIndex
+                                })
+                            }
+                            Accessible.name: qsTr("云端文字规范化模式")
+                        }
+                    ]
+
+                    CompactButton {
+                        objectName: "voiceRefineConfigButton"
+                        tokens: root.tokens
+                        Layout.fillWidth: true
+                        text: qsTr("配置…")
+                        enabled: !root.voiceHotkeyBusy && !root.configurationWriteBusy
+                            && !SettingsController.settingsSaveBusy
+                        onClicked: voiceRefineDialog.open()
+                    }
                 }
 
                 InlineSettingsRow {

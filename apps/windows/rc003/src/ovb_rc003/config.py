@@ -244,9 +244,10 @@ def key_bindings_path(root: Path = None) -> Path:  # type: ignore[assignment]
 
 
 def default_config() -> Dict[str, Any]:
-    from . import key_mapping, voice_hotkey_sync_windows, voice_program_manager
+    from . import key_mapping, voice_hotkey_sync_windows, voice_program_manager, voice_text_refiner
 
     voice_program = voice_program_manager.normalize_voice_program_settings({})
+    voice_text_refine = voice_text_refiner.default_settings()
     provider_hotkeys = voice_hotkey_sync_windows.default_hotkeys_by_provider()
     current_hotkey = provider_hotkeys[str(voice_program["provider"])]["hold"]
 
@@ -271,6 +272,7 @@ def default_config() -> Dict[str, Any]:
         "voice_hotkeys": {"hold": current_hotkey},
         "voice_hotkeys_by_provider": provider_hotkeys,
         "voice_program": voice_program,
+        "voice_text_refine": voice_text_refine,
         # Empty until the user explicitly picks one in settings; voice fails
         # closed while this is empty (see audio_output.resolve_selected_endpoint).
         # Both fields together disambiguate endpoints that share a display
@@ -711,7 +713,7 @@ def set_voice_hotkey_for_provider(
 
 
 def _normalize_voice_program(config: Dict[str, Any]) -> None:
-    from . import voice_program_manager
+    from . import voice_program_manager, voice_text_refiner
 
     raw = config.get("voice_program")
     if (
@@ -722,6 +724,9 @@ def _normalize_voice_program(config: Dict[str, Any]) -> None:
         config[RUNTIME_REMOVED_WINDOWS_DICTATION_KEY] = True
     config["voice_program"] = voice_program_manager.normalize_voice_program_settings(
         raw
+    )
+    config["voice_text_refine"] = voice_text_refiner.normalize_settings(
+        config.get("voice_text_refine")
     )
 
 

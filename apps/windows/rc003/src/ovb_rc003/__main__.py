@@ -236,6 +236,7 @@ def _dry_run() -> int:
         startup_windows,
         voice_controller,
         voice_key_physicalizer_windows,
+        voice_text_refiner,
         win32_input,
         win32_keys,
     )

@@ -101,10 +101,11 @@ class _ProcessModel:
 
 class LocalSpeechRuntime(core.LocalSpeechQueue):
     """The desktop only owns this queue; the model lives in its child."""
-    def __init__(self, *args, engine=NANO, worker_target=_worker, delivery_lock=None, **kwargs):
+    def __init__(self, *args, engine=NANO, worker_target=_worker, delivery_lock=None, text_refiner=None, **kwargs):
         if engine != NANO:
             raise ValueError("unknown local speech engine")
         self._delivery_lock = delivery_lock
+        self._text_refiner = text_refiner
         self._worker_target = worker_target
         self.engine = NANO
         self._process_model = None
@@ -147,6 +148,15 @@ class LocalSpeechRuntime(core.LocalSpeechQueue):
         if not self._job_active(job):
             return
         if text:
+            if self._text_refiner is not None:
+                try:
+                    refined = self._text_refiner(text)
+                    if isinstance(refined, str) and refined.strip():
+                        text = refined
+                except Exception as exc:
+                    self._log_exception("refine", exc)
+            if not self._job_active(job):
+                return
             self._deliver_text(job, text)
         else:
             self._notify_status(job, core.STATE_AUDIO_EMPTY)
