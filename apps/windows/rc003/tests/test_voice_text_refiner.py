@@ -179,6 +179,9 @@ class VoiceTextRefinerProtocolTests(unittest.TestCase):
         )
         self.assertIs(aliyun_payload.get("enable_thinking"), False)
         self.assertIn("VibeNano, Fun-ASR-Nano", aliyun_payload["messages"][0]["content"])
+        self.assertGreater(len(aliyun_payload["messages"]), 2)
+        self.assertIn("<transcript>", aliyun_payload["messages"][-1]["content"])
+        self.assertIn("哎就是打开维纳诺", aliyun_payload["messages"][-1]["content"])
 
         zhipu_payload = refiner._build_request_payload(
             {
@@ -217,6 +220,44 @@ class VoiceTextRefinerProtocolTests(unittest.TestCase):
         }
         cleaned = refiner._extract_refined_text(json.dumps(payload).encode("utf-8"))
         self.assertEqual(cleaned, "帮我写一个读取 CSV 并统计总数的 Python 脚本。")
+
+        tagged_payload = {
+            "choices": [
+                {"message": {"content": "<transcript>今天天气怎么样？</transcript>"}}
+            ]
+        }
+        self.assertEqual(
+            refiner._extract_refined_text(json.dumps(tagged_payload).encode("utf-8")),
+            "今天天气怎么样？",
+        )
+
+    def test_cleanup_mode_rejects_assistant_style_reply_and_falls_back(self):
+        settings = {
+            "mode": "cleanup",
+            "preset": "aliyun_bailian",
+            "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            "model": "qwen-flash",
+        }
+        original = "帮我查一下今天北京天气怎么样"
+
+        def answer_opener(req, timeout=None, context=None):
+            body = json.dumps(
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": "好的，我可以帮你查一下天气，不过作为AI我无法获取实时天气信息。"
+                            }
+                        }
+                    ]
+                }
+            ).encode("utf-8")
+            return _FakeHttpResponse(body)
+
+        outcome = refiner.refine_text(original, settings, "sk-key", opener=answer_opener)
+        self.assertFalse(outcome.used_cloud)
+        self.assertEqual(outcome.text, original)
+        self.assertEqual(outcome.reason, "output_length_anomaly")
 
     def test_refine_text_for_delivery_success_and_privacy_safe_logging(self):
         captured_requests = []
